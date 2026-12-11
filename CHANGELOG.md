@@ -4,6 +4,23 @@ All notable changes to the "sql-script-toolkit" extension will be documented in 
 
 The format is based on [Keep a Changelog](http://keepachangelog.com/).
 
+## [2.1.0] - 2026-12-11
+
+### Added
+
+- **Compare Concurrency Protection:** Clicking **Apply to Target...** now re-reads both Source and Target definitions and compares them against the definitions captured during the comparison. If any selected object was modified, created, or dropped in either Source or Target after comparing (including `Only in Source` now existing in Target, `Only in Target` now existing in Source or altered/dropped in Target, or `Different` altered/dropped on either side), deployment stops before execution and offers **Compare Again**.
+- **Pinned Selected List in Compare:** Selected objects in Compare setup now stay pinned in a **Selected (N)** section at the top of the table (matching Browse mode), making it easy to inspect or deselect chosen items across filters and pages—including after clicking **Back to Selection**.
+- **Resizable Objects Panel in Browse:** Added a horizontal drag resizer between the objects list and the script preview in Script Explorer Browse so you can widen or narrow the objects panel while the code preview width adjusts automatically without overlapping.
+- **Auto-Close Bottom Panel on Open:** Opening or revealing **Script Explorer**, **Job Activity Monitor**, **Job Editor**, or **Activity & Performance** now automatically closes VS Code's bottom panel (Terminal, Output, Query Results, etc.) for maximum workspace height; users can still re-open it manually anytime.
+
+### Changed
+
+- **Quick Access Settings Clarity:** Settings that apply exclusively to Quick Access commands (`askObjectType`, `compareObjectMode`, `compareSameTypeOnly`, and `clearConnectionAfterGenerateScript`) are now clearly labeled **`[Quick Access only]`** in Settings so they are not confused with Script Explorer settings.
+
+### Fixed
+
+- **Search Code in SQL Agent Jobs:** Fixed Search Code not searching inside SQL Server Agent job step commands (`msdb.dbo.sysjobsteps.command`). Step command matches now appear with line snippets, jump to the exact step via **Go to Step**, and highlight inside the Job preview.
+
 ## [2.0.0] - 2026-12-08
 
 > **Major Milestone Release:** Introduces **Script Explorer** (`Ctrl+Alt+E`) with integrated **Browse**, **Compare & Deploy** (with local **Change History & Revert** and optional Target DB backups), **Search Code** across SQL objects and Agent jobs, and **Duplicate Job** in the Job Activity Monitor.

@@ -3,7 +3,7 @@ import { randomBytes, createHash } from "crypto";
 import * as fs from "fs/promises";
 import * as path from "path";
 import * as os from "os";
-import { panelIcon } from "./panelIcons";
+import { panelIcon, closeBottomPanel } from "./panelIcons";
 import { BODY, CSS, SCRIPT } from "./explorerView";
 
 // ---------------------------------------------------------------------------
@@ -190,6 +190,7 @@ const cleanItems = (v: any): ExplorerObject[] =>
         .map(o => ({ name: String(o.name), type: String(o.type) }));
 
 const normalize = (s: string) => s.replace(/\r\n/g, "\n").replace(/[ \t]+$/gm, "").trim();
+const hashDef = (s: string) => s ? createHash("sha256").update(normalize(s), "utf8").digest("hex") : "";
 const qid = (s: string) => `[${s.replace(/]/g, "]]")}]`;
 const qname = (full: string) => {
     const i = full.indexOf(".");
@@ -298,9 +299,9 @@ OUTER APPLY (
 ) act
 WHERE j.job_id = '${id}'`;
 
-const JOB_STEP_COLS = ["step_id", "step_name", "subsystem", "db"];
+const JOB_STEP_COLS = ["step_id", "step_name", "subsystem", "db", "command"];
 const jobStepsQuery = (id: string) => `SELECT CAST(s.step_id AS VARCHAR(10)) AS step_id, s.step_id AS sid, s.step_name AS step_name,
-    s.subsystem AS subsystem, ISNULL(s.database_name, '') AS db
+    s.subsystem AS subsystem, ISNULL(s.database_name, '') AS db, ISNULL(s.command, '') AS command
 FROM msdb.dbo.sysjobsteps s WHERE s.job_id = '${id}'`;
 
 const JOB_SCHED_COLS = ["name", "enabled", "next_run"];
@@ -332,7 +333,7 @@ export function replaceExplorerSource(fromKey: string, next: ExplorerSource): bo
 
 export function showExplorerPanel(initial: ExplorerSource) {
     const existing = panels.get(initial.key);
-    if (existing) { existing.panel.reveal(); return; }
+    if (existing) { existing.panel.reveal(); closeBottomPanel(); return; }
     let source = initial;
     let target: ExplorerConn = initial;
     const panel = vscode.window.createWebviewPanel(
@@ -341,6 +342,7 @@ export function showExplorerPanel(initial: ExplorerSource) {
         vscode.ViewColumn.Active,
         { enableScripts: true, retainContextWhenHidden: true }
     );
+    closeBottomPanel();
     panel.iconPath = panelIcon("explorer");
     const entry: Explorer = { panel, replace: () => { /* set below */ } };
     panels.set(source.key, entry);
@@ -450,11 +452,14 @@ export function showExplorerPanel(initial: ExplorerSource) {
     let cancelRun = false;
     let runToken = 0;
     let cancelCmpWait: (() => void) | null = null;
+    const cmpSnapshots = new Map<string, { sh: string; th: string }>();
+    let cmpSnapCtx = { sdb: "", tdb: "", srcKey: "", tgtKey: "" };
 
     const cmpLoad = async (m: any) => {
         const sdb = String(m.sdb ?? ""), tdb = String(m.tdb ?? "");
         if (!sdb || !tdb) { return; }
         cache.clear();
+        cmpSnapshots.clear();
         const [a, b] = await busy("Loading the objects of both databases...", () =>
             Promise.all([source.objects(sdb), target.objects(tdb)]));
         const cfg = vscode.workspace.getConfiguration("sqlScriptToolkit");
@@ -490,6 +495,8 @@ export function showExplorerPanel(initial: ExplorerSource) {
         cancelRun = false;
         const cancelledPromise = new Promise<void>(resolve => { cancelCmpWait = resolve; });
         cache.clear();
+        cmpSnapshots.clear();
+        cmpSnapCtx = { sdb, tdb, srcKey: source.key, tgtKey: target.key };
         const rows: any[] = [];
         let done = 0, errors = 0, firstError = "";
         const work = mapLimit(list, 4, async (o, i) => {
@@ -500,6 +507,7 @@ export function showExplorerPanel(initial: ExplorerSource) {
                     o.t ? target.definition(tdb, o) : Promise.resolve(""),
                 ]);
                 if (cancelRun || my !== runToken) { return; }
+                cmpSnapshots.set(`${o.type}|${o.name}`, { sh: o.s ? hashDef(a) : "", th: o.t ? hashDef(b) : "" });
                 const status = o.s && !o.t ? "src" : (!o.s && o.t ? "tgt" : (normalize(a) === normalize(b) ? "same" : "diff"));
                 rows.push({ i, name: o.name, type: o.type, status, sl: a.length, tl: b.length });
             } catch (error: any) {
@@ -534,14 +542,14 @@ export function showExplorerPanel(initial: ExplorerSource) {
         await openSql(withUse(fromTarget ? tdb : sdb, scriptOf(text, o, false), useDb));
     };
 
-    interface Step { o: ExplorerObject; kind: "create" | "alter" | "drop"; status: string; sql: string; wantBackup?: boolean; prevSql?: string; bkSql?: string; bkName?: string }
+    interface Step { o: ExplorerObject; kind: "create" | "alter" | "drop"; status: string; sql: string; srcRaw?: string; wantBackup?: boolean; prevSql?: string; bkSql?: string; bkName?: string }
     const stepWord = { create: "CREATE", alter: "ALTER", drop: "DROP" };
     let applyBusy = false;
     let cancelApply = false;
     let applyToken = 0;
     let applyAbort: AbortController | null = null;
 
-    const prepareApply = async (m: any, checkSameDb: boolean, wantLocal: boolean, isCancelled?: () => boolean, onProg?: (done: number, total: number, cur: string) => void) => {
+    const prepareApply = async (m: any, checkSameDb: boolean, wantLocal: boolean, checkConcurrency: boolean, isCancelled?: () => boolean, onProg?: (done: number, total: number, cur: string) => void) => {
         const sdb = String(m.sdb ?? ""), tdb = String(m.tdb ?? "");
         const its: { name: string; type: string; status: string; backup: boolean }[] = (Array.isArray(m.items) ? m.items : [])
             .filter((o: any) => o && typeof o.name === "string" && typeof o.type === "string")
@@ -556,7 +564,11 @@ export function showExplorerPanel(initial: ExplorerSource) {
                 return null;
             }
         }
+        const sameSnapCtx = checkConcurrency
+            && cmpSnapCtx.sdb === sdb && cmpSnapCtx.tdb === tdb
+            && cmpSnapCtx.srcKey === source.key && cmpSnapCtx.tgtKey === target.key;
         const failed: { name: string; type: string; ok: boolean; error: string }[] = [];
+        const conflicts: { name: string; type: string; reason: string }[] = [];
         const steps: Step[] = [];
         const readAll = async () => {
             let idx = 0;
@@ -566,24 +578,53 @@ export function showExplorerPanel(initial: ExplorerSource) {
                 onProg?.(idx - 1, its.length, it.name);
                 const o = { name: it.name, type: it.type };
                 const needPrev = wantLocal || it.backup;
+                const snap = sameSnapCtx ? cmpSnapshots.get(`${it.type}|${it.name}`) : undefined;
+                const checkThis = !!(checkConcurrency && snap);
                 try {
+                    const needSrc = it.status === "src" || it.status === "diff" || checkThis;
+                    const needTgt = checkThis || (it.status === "diff" && APPLY_ALTER.has(it.type) && needPrev) || (it.status === "tgt" && APPLY_DROP.has(it.type) && needPrev);
+                    const [def, curTgt] = await Promise.all([
+                        needSrc ? source.definition(sdb, o) : Promise.resolve(""),
+                        needTgt ? target.definition(tdb, o) : Promise.resolve(""),
+                    ]);
+                    if (isCancelled?.()) { return; }
+                    if (checkThis && snap) {
+                        const reasons: string[] = [];
+                        const curSh = hashDef(def), curTh = hashDef(curTgt);
+                        if (it.status === "src") {
+                            if (!def) { reasons.push("removed from Source"); }
+                            else if (curSh !== snap.sh) { reasons.push("modified in Source"); }
+                            if (curTgt) { reasons.push("already created in Target"); }
+                        } else if (it.status === "diff") {
+                            if (!def) { reasons.push("removed from Source"); }
+                            else if (curSh !== snap.sh) { reasons.push("modified in Source"); }
+                            if (!curTgt) { reasons.push("removed from Target"); }
+                            else if (curTh !== snap.th) { reasons.push("modified in Target"); }
+                        } else if (it.status === "tgt") {
+                            if (def) { reasons.push("created in Source"); }
+                            if (!curTgt) { reasons.push("already dropped from Target"); }
+                            else if (curTh !== snap.th) { reasons.push("modified in Target"); }
+                        }
+                        if (reasons.length) {
+                            conflicts.push({ name: it.name, type: it.type, reason: reasons.join(" & ") });
+                            continue;
+                        }
+                    }
                     if (it.status === "src") {
-                        const def = await source.definition(sdb, o);
                         if (!def) { throw new Error("it no longer exists in the source"); }
-                        steps.push({ o, kind: "create", status: it.status, sql: def, wantBackup: false });
+                        steps.push({ o, kind: "create", status: it.status, sql: def, srcRaw: def, wantBackup: false });
                     } else if (it.status === "diff" && APPLY_ALTER.has(it.type)) {
-                        const def = await source.definition(sdb, o);
                         if (!def) { throw new Error("it no longer exists in the source"); }
-                        const prevSql = needPrev ? await target.definition(tdb, o) : undefined;
+                        const prevSql = needPrev ? curTgt : undefined;
                         if (it.type === "SYNONYM") {
-                            steps.push({ o, kind: "alter", status: it.status, sql: `${dropSql(o)}\n${sep()}\n${def}`, wantBackup: it.backup, prevSql });
+                            steps.push({ o, kind: "alter", status: it.status, sql: `${dropSql(o)}\n${sep()}\n${def}`, srcRaw: def, wantBackup: it.backup, prevSql });
                         } else {
                             const alt = source.toAlter(def);
                             if (alt === def) { throw new Error("the CREATE of its header could not be converted into ALTER"); }
-                            steps.push({ o, kind: "alter", status: it.status, sql: alt, wantBackup: it.backup, prevSql });
+                            steps.push({ o, kind: "alter", status: it.status, sql: alt, srcRaw: def, wantBackup: it.backup, prevSql });
                         }
                     } else if (it.status === "tgt" && APPLY_DROP.has(it.type)) {
-                        const prevSql = needPrev ? await target.definition(tdb, o) : undefined;
+                        const prevSql = needPrev ? curTgt : undefined;
                         steps.push({ o, kind: "drop", status: it.status, sql: dropSql(o), wantBackup: it.backup, prevSql });
                     }
                 } catch (error: any) {
@@ -593,6 +634,7 @@ export function showExplorerPanel(initial: ExplorerSource) {
         };
         if (onProg) { await readAll(); } else { await busy("Reading the scripts to apply...", readAll); }
         if (isCancelled?.()) { return null; }
+        if (conflicts.length) { return { sdb, tdb, steps: [] as Step[], failed, conflicts }; }
         const rank = (s: Step) => ({ create: 0, alter: 1, drop: 2 }[s.kind]);
         const order = (s: Step) => s.kind === "drop" ? -CREATE_ORDER.indexOf(s.o.type) : CREATE_ORDER.indexOf(s.o.type);
         steps.sort((x, y) => rank(x) - rank(y) || order(x) - order(y) || x.o.name.localeCompare(y.o.name));
@@ -600,7 +642,7 @@ export function showExplorerPanel(initial: ExplorerSource) {
             vscode.window.showWarningMessage(failed.length ? `Nothing to apply: ${failed[0].name}: ${failed[0].error}` : "Nothing to apply.");
             return null;
         }
-        return { sdb, tdb, steps, failed };
+        return { sdb, tdb, steps, failed, conflicts };
     };
     const buildApplyScript = (tdb: string, steps: Step[]) => {
         const parts: string[] = [];
@@ -627,11 +669,23 @@ export function showExplorerPanel(initial: ExplorerSource) {
             const wantLocal = !scriptOnly && cfg.get<boolean>("compareLocalHistoryEnabled", true);
             const resolutions: Record<string, { action: string; name?: string }> | undefined = m.resolutions;
             const totalReq = Array.isArray(m.items) ? m.items.length : 0;
-            post({ type: "applyState", phase: "prep", mode, text: scriptOnly ? "Reading scripts..." : "Reading scripts to apply...", done: 0, total: totalReq, current: "" });
-            const prep = await prepareApply(m, !scriptOnly, wantLocal, isCancelled, (done, total, current) => {
+            post({ type: "applyState", phase: "prep", mode, text: scriptOnly ? "Reading scripts..." : "Checking and reading scripts...", done: 0, total: totalReq, current: "" });
+            const prep = await prepareApply(m, !scriptOnly, wantLocal, !scriptOnly, isCancelled, (done, total, current) => {
                 post({ type: "applyState", phase: "prep", mode, text: `Reading scripts (${done + 1} of ${total})...`, done, total, current });
             });
             if (!prep || isCancelled()) { finishState(); return; }
+            if (prep.conflicts.length) {
+                finishState();
+                const previewList = prep.conflicts.slice(0, 12).map(c => `- ${c.name}: ${c.reason}`).join("\n")
+                    + (prep.conflicts.length > 12 ? `\n... and ${prep.conflicts.length - 12} more` : "");
+                const pick = await vscode.window.showWarningMessage(
+                    "Cannot apply changes to the target because changes occurred after the comparison.",
+                    { modal: true, detail: `Modified since comparison:\n\n${previewList}\n\nRe-compare to load the latest definitions before applying.` },
+                    "Compare Again"
+                );
+                if (pick === "Compare Again") { post({ type: "cmpRecompare" }); }
+                return;
+            }
             const { sdb, tdb, steps: prepSteps, failed } = prep;
             const steps: Step[] = [];
             const stopOnError = cfg.get<boolean>("compareStopOnError", true);
@@ -787,6 +841,8 @@ export function showExplorerPanel(initial: ExplorerSource) {
                             targetTouched = true;
                         }
                         results.push({ name: s.o.name, type: s.o.type, ok: true, error: "" });
+                        if (s.kind === "drop") { cmpSnapshots.set(`${s.o.type}|${s.o.name}`, { sh: "", th: "" }); }
+                        else if (s.srcRaw) { const h = hashDef(s.srcRaw); cmpSnapshots.set(`${s.o.type}|${s.o.name}`, { sh: h, th: h }); }
                         post({ type: "applyState", phase: "exec", text: `Applied ${n} of ${steps.length}...`, done: n, total: steps.length, current: s.o.name });
                     } catch (error: any) {
                         if (!targetTouched && snapPath) {
@@ -1144,31 +1200,62 @@ WHERE (${conds.join(" OR ")})`;
                     source.queryRows("msdb", `SELECT CONVERT(VARCHAR(36), j.job_id) AS job_id, j.name AS name, CASE WHEN j.enabled = 1 THEN 'Yes' ELSE 'No' END AS enabled, ISNULL(j.description, '') AS description
 FROM msdb.dbo.sysjobs j
 WHERE ${likes("j.name")} OR ${likes("ISNULL(j.description, '')")}
-   OR EXISTS (SELECT 1 FROM msdb.dbo.sysjobsteps s WHERE s.job_id = j.job_id AND ${likes("s.step_name")})`,
+   OR EXISTS (SELECT 1 FROM msdb.dbo.sysjobsteps s WHERE s.job_id = j.job_id AND (${likes("s.step_name")} OR ${likes("ISNULL(s.command, '')")}))`,
                         ["job_id", "name", "enabled", "description"], "t.name", signal),
-                    source.queryRows("msdb", `SELECT CONVERT(VARCHAR(36), s.job_id) AS job_id, CAST(s.step_id AS VARCHAR(10)) AS step_id, s.step_name AS step_name
-FROM msdb.dbo.sysjobsteps s WHERE ${likes("s.step_name")}`, ["job_id", "step_id", "step_name"], "t.step_id", signal),
+                    source.queryRows("msdb", `SELECT CONVERT(VARCHAR(36), s.job_id) AS job_id, CAST(s.step_id AS VARCHAR(10)) AS step_id, s.step_name AS step_name,
+    CASE WHEN ${likes("ISNULL(s.command, '')")} THEN '1' ELSE '0' END AS cmd_hit,
+    ISNULL(s.command, '') AS command
+FROM msdb.dbo.sysjobsteps s
+WHERE ${likes("s.step_name")} OR ${likes("ISNULL(s.command, '')")}`,
+                        ["job_id", "step_id", "step_name", "cmd_hit", "command"], "t.step_id", signal),
                     source.queryRows("msdb", "SELECT CAST(COUNT(*) AS VARCHAR(12)) AS n FROM msdb.dbo.sysjobs", ["n"], undefined, signal),
                 ]);
                 if (isCancelled()) { return; }
                 jobsSearched = parseInt(total[0]?.n ?? "0", 10) || 0;
                 for (const j of jobs) {
                     const matches: { where: string; text: string; step?: string }[] = [];
+                    let totalMatches = 0;
+                    const pushMatch = (entry: { where: string; text: string; step?: string }) => {
+                        totalMatches++;
+                        if (matches.length < 200) { matches.push(entry); }
+                    };
                     re.lastIndex = 0;
-                    if (re.test(j.name)) { matches.push({ where: "Name", text: j.name }); }
+                    if (re.test(j.name)) { pushMatch({ where: "Name", text: j.name }); }
                     re.lastIndex = 0;
                     const dm = re.exec(j.description);
                     if (dm) {
                         const from = Math.max(0, dm.index - 60);
-                        matches.push({ where: "Description", text: (from > 0 ? "..." : "") + j.description.slice(from, from + 220).trim() });
+                        pushMatch({ where: "Description", text: (from > 0 ? "..." : "") + j.description.slice(from, from + 220).trim() });
                     }
                     for (const s of steps.filter(x => x.job_id === j.job_id)) {
                         re.lastIndex = 0;
-                        if (re.test(s.step_name)) { matches.push({ where: `Step ${s.step_id}`, text: s.step_name, step: s.step_id }); }
+                        if (re.test(s.step_name)) { pushMatch({ where: `Step ${s.step_id}`, text: s.step_name, step: s.step_id }); }
+                        const cmd = s.command ?? "";
+                        if (cmd) {
+                            const lines = cmd.split(/\r?\n/);
+                            let foundLine = false;
+                            for (let i = 0; i < lines.length; i++) {
+                                re.lastIndex = 0;
+                                if (re.test(lines[i])) {
+                                    foundLine = true;
+                                    pushMatch({ where: `Step ${s.step_id} · L${i + 1}`, text: lines[i].trim().slice(0, 220), step: s.step_id });
+                                }
+                            }
+                            if (!foundLine) {
+                                re.lastIndex = 0;
+                                const cm = re.exec(cmd);
+                                if (cm) {
+                                    const from = Math.max(0, cm.index - 60);
+                                    pushMatch({ where: `Step ${s.step_id} · Cmd`, text: (from > 0 ? "..." : "") + cmd.slice(from, from + 220).trim(), step: s.step_id });
+                                } else if (s.cmd_hit === "1" && cmd.length >= 3500) {
+                                    pushMatch({ where: `Step ${s.step_id} · Cmd`, text: "(Matched inside long step command — click Go to Step)", step: s.step_id });
+                                }
+                            }
+                        }
                     }
-                    if (!matches.length) { continue; }
+                    if (!totalMatches) { continue; }
                     objects.push({
-                        name: j.name, type: "JOB", total: matches.length, matches, enabled: j.enabled, jobId: j.job_id,
+                        name: j.name, type: "JOB", total: totalMatches, matches, enabled: j.enabled, jobId: j.job_id,
                         firstStep: matches.find(x => x.step)?.step ?? "1",
                     });
                     counts.jobs++;
@@ -1242,6 +1329,7 @@ FROM msdb.dbo.sysjobsteps s WHERE ${likes("s.step_name")}`, ["job_id", "step_id"
                 await guardRun(async () => {
                     const t = await source.pickTarget();
                     if (!t) { return; }
+                    cmpSnapshots.clear();
                     target = t;
                     const list = await busy("Loading databases...", () => t.databases());
                     post({ type: "target", label: t.label, color: t.color?.() ?? "", list, defaultDb: matchDb(list, t.defaultDatabase) });
@@ -1334,6 +1422,7 @@ FROM msdb.dbo.sysjobsteps s WHERE ${likes("s.step_name")}`, ["job_id", "step_id"
             case "reloadPanel":
                 cancelActive();
                 cache.clear();
+                cmpSnapshots.clear();
                 target = source;
                 post({ type: "reload" });
                 break;
@@ -1362,6 +1451,7 @@ FROM msdb.dbo.sysjobsteps s WHERE ${likes("s.step_name")}`, ["job_id", "step_id"
         source = next;
         target = next;
         cache.clear();
+        cmpSnapshots.clear();
         cancelActive();
         panels.set(source.key, entry);
         panel.title = `Script Explorer - ${next.label}`;

@@ -1,7 +1,7 @@
 import * as vscode from "vscode";
 import { randomBytes } from "crypto";
 import { openJobEditor } from "./jobEditor";
-import { panelIcon } from "./panelIcons";
+import { panelIcon, closeBottomPanel } from "./panelIcons";
 
 // What the panel needs from the extension (keeps this file independent from extension.ts).
 export interface JobsSource {
@@ -163,7 +163,7 @@ export function replaceJobsSource(fromKey: string, next: JobsSource): boolean {
 // One monitor per connection profile: asking for a profile that is already open takes you to its tab.
 export function showJobsPanel(initial: JobsSource) {
     const existing = monitors.get(initial.key);
-    if (existing) { existing.panel.reveal(); return; }
+    if (existing) { existing.panel.reveal(); closeBottomPanel(); return; }
     let source = initial;
     const panel = vscode.window.createWebviewPanel(
         "sqlScriptToolkit.jobs",
@@ -171,6 +171,7 @@ export function showJobsPanel(initial: JobsSource) {
         vscode.ViewColumn.Active,
         { enableScripts: true, retainContextWhenHidden: true }
     );
+    closeBottomPanel();
     panel.iconPath = panelIcon("jobs");
     const entry: Monitor = { panel, replace: () => { /* set below */ } };
     monitors.set(source.key, entry);

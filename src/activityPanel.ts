@@ -1,6 +1,6 @@
 import * as vscode from "vscode";
 import { randomBytes } from "crypto";
-import { panelIcon } from "./panelIcons";
+import { panelIcon, closeBottomPanel } from "./panelIcons";
 
 // What the panel needs from the extension (keeps this file independent from extension.ts).
 export interface ActivitySource {
@@ -139,7 +139,7 @@ export function replaceActivitySource(fromKey: string, next: ActivitySource): bo
 // One panel per connection profile: asking for a profile that is already open takes you to its tab.
 export function showActivityPanel(initial: ActivitySource) {
     const existing = panels.get(initial.key);
-    if (existing) { existing.panel.reveal(); return; }
+    if (existing) { existing.panel.reveal(); closeBottomPanel(); return; }
     let source = initial;
     const panel = vscode.window.createWebviewPanel(
         "sqlScriptToolkit.activity",
@@ -147,6 +147,7 @@ export function showActivityPanel(initial: ActivitySource) {
         vscode.ViewColumn.Active,
         { enableScripts: true, retainContextWhenHidden: true }
     );
+    closeBottomPanel();
     panel.iconPath = panelIcon("activity");
     const entry: Monitor = { panel, replace: () => { /* set below */ } };
     panels.set(source.key, entry);

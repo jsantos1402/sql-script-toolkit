@@ -74,7 +74,7 @@ A full-size workspace with three integrated modes—**Browse**, **Compare**, and
 #### Compare & Deploy (Cross-Database & Cross-Server)
 
 - Compare any two databases—on the same instance or across different servers—after filtering down to the exact object types and objects you care about.
-- Inspect results grouped by **Different**, **Only in Source**, **Only in Target**, and **Same**, open VS Code's native **Diff** editor or **View** scripts, open the combined deployment script (**Open Script**), or execute **Apply to Target...** with real-time progress and instant **Cancel**.
+- Inspect results grouped by **Different**, **Only in Source**, **Only in Target**, and **Same**, open VS Code's native **Diff** editor or **View** scripts, open the combined deployment script (**Open Script**), or execute **Apply to Target...** with concurrency detection (halts and offers **Compare Again** if any object changed in Source or Target after comparison), real-time progress, and instant **Cancel**.
 - **Target Database Backups (`sqlScriptToolkit.compareDbBackupEnabled`):** Optionally create backup copies (`_BK[YYYYMMDDHHMM]` or custom pattern) of altered/dropped procedures, functions, views, and synonyms inside the Target database before deploying, with conflict resolution (**Skip**, **Replace**, or **Create new** `_1`, `_2`...). You can also hide backup objects during future comparisons (`sqlScriptToolkit.compareHideBackupObjects`).
 - **Table safety guard:** Existing tables (`Different` or `Only in Target`) cannot be automatically altered or dropped—inspect them via **Diff** and migrate manually.
 
@@ -258,10 +258,10 @@ Generated table scripts output `CREATE TABLE` columns followed, using your confi
 | `sqlScriptToolkit.includeDatabase` | `true` | Add `USE [database]` and the batch separator at the top of generated and compared scripts. |
 | `sqlScriptToolkit.batchSeparator` | `GO` | Batch separator placed after `USE [database]`, between table DDL sections, and in Job Editor **Open in SQL Tab**. |
 | `sqlScriptToolkit.useAlter` | `false` | Use `ALTER` instead of `CREATE` in generated scripts (procedures, functions, triggers, views). |
-| `sqlScriptToolkit.clearConnectionAfterGenerateScript` | `false` | Forget the cached Quick Access connection after generating or comparing an object. |
-| `sqlScriptToolkit.compareObjectMode` | `sameName` | Quick Access compare target mode: `sameName`, `ask`, or `different`. |
-| `sqlScriptToolkit.compareSameTypeOnly` | `false` | Filter second-object picker to the same object type when comparing different names. |
-| `sqlScriptToolkit.askObjectType` | `false` | Ask for object type before listing objects in Quick Access (recommended for large databases). |
+| `sqlScriptToolkit.clearConnectionAfterGenerateScript` | `false` | **[Quick Access only]** Forget the cached Quick Access connection after generating or comparing an object. |
+| `sqlScriptToolkit.compareObjectMode` | `sameName` | **[Quick Access only]** Quick Access compare target mode: `sameName`, `ask`, or `different`. |
+| `sqlScriptToolkit.compareSameTypeOnly` | `false` | **[Quick Access only]** Filter second-object picker in Compare Objects (Quick Access) to the same object type. |
+| `sqlScriptToolkit.askObjectType` | `false` | **[Quick Access only]** Ask for object type before listing objects in Quick Access commands (recommended for large databases). |
 | `sqlScriptToolkit.includeTableIndexes` | `true` | Include table indexes in generated and compared table scripts. |
 | `sqlScriptToolkit.includeTableTriggers` | `true` | Include table triggers in generated and compared table scripts. |
 | `sqlScriptToolkit.requestTimeout` | `60` | Query timeout in seconds (`0` = no limit; connection timeout is `30s`). |

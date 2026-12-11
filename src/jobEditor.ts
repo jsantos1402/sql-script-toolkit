@@ -1,7 +1,7 @@
 import * as vscode from "vscode";
 import { randomBytes } from "crypto";
 import type { JobsSource } from "./jobsPanel";
-import { panelIcon } from "./panelIcons";
+import { panelIcon, closeBottomPanel } from "./panelIcons";
 
 // Job Editor: create, edit and delete SQL Server Agent jobs (general data, steps, schedules and notifications)
 // in a form panel. Every save runs as ONE transaction with the msdb system procedures, like the scripts of SSMS:
@@ -436,6 +436,7 @@ export async function openJobEditor(
     const open = editors.get(key);
     if (open) {
         open.panel.reveal();
+        closeBottomPanel();
         if (stepId) { open.selectStep(stepId); } else { open.selectGeneral(); }
         return;
     }
@@ -446,6 +447,7 @@ export async function openJobEditor(
         vscode.ViewColumn.Active,
         { enableScripts: true, retainContextWhenHidden: true }
     );
+    closeBottomPanel();
     panel.iconPath = panelIcon("jobeditor");
     panel.webview.html = getHtml(randomBytes(16).toString("hex"));
     let current = jobId;

@@ -14,3 +14,8 @@ export function panelIcon(name: "activity" | "jobs" | "jobeditor" | "explorer"):
         dark: vscode.Uri.joinPath(base, "images", `${name}-dark.svg`),
     };
 }
+
+// Closes VS Code's bottom panel (Terminal, Output, Query Results docked at bottom) when opening our full-size panels.
+export function closeBottomPanel(): void {
+    void Promise.resolve(vscode.commands.executeCommand("workbench.action.closePanel")).catch(() => { /* ignore */ });
+}

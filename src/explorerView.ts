@@ -114,10 +114,14 @@ button.link:disabled { opacity: 0.45; cursor: not-allowed; }
 .bar i { display: block; height: 6px; border-radius: 999px; background: var(--vscode-progressBar-background, var(--vscode-focusBorder)); transition: width 0.15s ease; }
 
 .card { border: 1px solid var(--vscode-panel-border); border-radius: 10px; overflow: hidden; background: color-mix(in srgb, var(--vscode-editor-foreground) 2%, var(--vscode-editor-background)); }
-.split { display: grid; grid-template-columns: minmax(300px, 355px) minmax(0, 1fr); gap: 16px; align-items: stretch; }
-.split > .card { display: flex; flex-direction: column; }
+.split { display: grid; grid-template-columns: var(--split-w, minmax(300px, 355px)) 14px minmax(0, 1fr); gap: 2px; align-items: stretch; }
+.split > .card { display: flex; flex-direction: column; min-width: 0; }
 .split > .card .pager { margin-top: auto; }
-@media (max-width: 820px) { .split { grid-template-columns: minmax(0, 1fr); } }
+.split-resizer { cursor: ew-resize; display: flex; align-items: center; justify-content: center; user-select: none; border-radius: 6px; }
+.split-resizer span { width: 3px; height: 44px; border-radius: 999px; background: color-mix(in srgb, var(--vscode-foreground) 22%, transparent); transition: background 0.12s ease, height 0.12s ease; }
+.split-resizer:hover span, body.resizing-x .split-resizer span { height: 72px; background: var(--vscode-focusBorder); }
+body.resizing-x { user-select: none; cursor: ew-resize; }
+@media (max-width: 820px) { .split { grid-template-columns: minmax(0, 1fr); gap: 16px; } .split-resizer { display: none; } }
 .lhead { display: flex; align-items: center; gap: 8px; padding: 9px 12px; font-size: 0.92em; color: var(--vscode-foreground); background: color-mix(in srgb, var(--vscode-focusBorder) 12%, transparent); border-bottom: 1px solid var(--vscode-panel-border); }
 .lhead .grow { min-width: 0; flex: 1; }
 .lsel-wrap { background: color-mix(in srgb, var(--vscode-focusBorder) 5%, transparent); border-bottom: 2px solid var(--vscode-panel-border); }
@@ -355,7 +359,7 @@ export const SCRIPT = `
   var S = {
     mode: 'browse', dbs: null, busy: 0, busyText: '', err: '', errKind: 'err', updated: '',
     def: { useDb: true, alter: false, dbBackup: false },
-    b: { db: '', objs: [], loaded: false, q: '', g: {}, sch: {}, sel: {}, top: '', codeH: 0, opts: { useDb: true, alter: false, single: true }, prev: { req: 0, text: '', note: '', loading: false }, find: { open: false, q: '', mc: false, idx: 0 } },
+    b: { db: '', objs: [], loaded: false, q: '', g: {}, sch: {}, sel: {}, top: '', codeH: 0, splitW: 0, opts: { useDb: true, alter: false, single: true }, prev: { req: 0, text: '', note: '', loading: false }, find: { open: false, q: '', mc: false, idx: 0 } },
     c: { tLabel: '', tColor: '', sdb: '', tdb: '', tdbs: null, phase: 'setup', prevPhase: 'setup', objs: [], hiddenBk: 0, loaded: false, q: '', g: {}, inc: {}, top1: '', rows: [], f: {}, q2: '', top2: '', apply: {}, bkMap: {}, applying: null, prog: null, running: false, cancelling: false },
     h: { root: '', days: null, loading: false, exp: {}, files: {}, daysFilter: 7, retentionDays: 60 },
     bkModal: null,
@@ -568,7 +572,7 @@ export const SCRIPT = `
       mode: keepPrefs ? S.mode : 'browse',
       dbs: null, busy: 0, busyText: '', err: '', errKind: 'err', updated: '',
       def: S.def,
-      b: { db: '', objs: [], loaded: false, q: '', g: {}, sch: {}, sel: {}, top: keepPrefs ? b.top : '', codeH: keepPrefs ? b.codeH : 0, opts: keepPrefs ? b.opts : { useDb: S.def.useDb, alter: S.def.alter, single: true }, prev: { req: b.prev.req + 1, text: '', note: '', loading: false }, find: { open: false, q: '', mc: false, idx: 0 } },
+      b: { db: '', objs: [], loaded: false, q: '', g: {}, sch: {}, sel: {}, top: keepPrefs ? b.top : '', codeH: keepPrefs ? b.codeH : 0, splitW: keepPrefs ? b.splitW : 0, opts: keepPrefs ? b.opts : { useDb: S.def.useDb, alter: S.def.alter, single: true }, prev: { req: b.prev.req + 1, text: '', note: '', loading: false }, find: { open: false, q: '', mc: false, idx: 0 } },
       c: { tLabel: '', tColor: '', sdb: '', tdb: '', tdbs: null, phase: 'setup', prevPhase: 'setup', objs: [], hiddenBk: 0, loaded: false, q: '', g: keepPrefs ? c.g : {}, inc: {}, top1: '', rows: [], f: {}, q2: '', top2: '', apply: {}, bkMap: {}, applying: null, prog: null, running: false, cancelling: false },
       h: { root: '', days: null, loading: false, exp: {}, files: {}, daysFilter: keepPrefs ? S.h.daysFilter : 7, retentionDays: S.h.retentionDays },
       bkModal: null,
@@ -746,6 +750,7 @@ export const SCRIPT = `
       h += '<div class="item' + (on ? ' on' : '') + '" data-a="row" data-k="' + esc(kOf(o)) + '" title="' + esc(o.name) + ' (' + esc(ONE[o.type] || o.type) + ')"><input type="checkbox"' + (on ? ' checked' : '') + '>' + icon(o.type) + '<span class="nm">' + esc(o.name) + '</span></div>';
     });
     h += pager('b', f.length, 'b') + '</div>';
+    h += '<div class="split-resizer" data-resize="bsplit" title="Drag left or right to resize objects panel"><span></span></div>';
 
     // preview
     h += '<div class="pane">';
@@ -834,8 +839,26 @@ export const SCRIPT = `
     if (inp) { inp.focus(); inp.select(); }
     if (S.b.find.q) { scrollBrowseMatch(); }
   }
+  function clampSplitW(w, splitEl) {
+    var total = splitEl ? splitEl.clientWidth : (window.innerWidth - 60);
+    var maxW = Math.max(260, total - 320);
+    return Math.max(220, Math.min(maxW, Math.round(w)));
+  }
+  function applyBrowseSplit() {
+    if (S.mode !== 'browse') { return; }
+    var sp = document.querySelector('.split');
+    if (!sp) { return; }
+    if (S.b.splitW > 0 && window.innerWidth > 820) {
+      var cw = clampSplitW(S.b.splitW, sp);
+      S.b.splitW = cw;
+      sp.style.setProperty('--split-w', cw + 'px');
+    } else {
+      sp.style.removeProperty('--split-w');
+    }
+  }
   function syncBrowseHeights() {
     if (S.mode !== 'browse') { return; }
+    applyBrowseSplit();
     var card = document.querySelector('.split > .card');
     var pane = document.querySelector('.split > .pane');
     var pre = document.querySelector('.code-box pre.code');
@@ -888,7 +911,7 @@ export const SCRIPT = `
   }
   function cSelected() {
     var c = S.c;
-    return c.objs.filter(function (o) { return mapHas(c.g, grp(o.type)) && !!c.inc[kOf(o)]; });
+    return c.objs.filter(function (o) { return !!c.inc[kOf(o)]; });
   }
   var APPLY_ALTER = { PROCEDURE: 1, FUNCTION: 1, VIEW: 1, TRIGGER: 1, SYNONYM: 1 };
   var APPLY_DROP = { PROCEDURE: 1, FUNCTION: 1, VIEW: 1, TRIGGER: 1, SYNONYM: 1, SEQUENCE: 1, TYPE: 1 };
@@ -933,6 +956,14 @@ export const SCRIPT = `
     var allSel = f.length > 0 && f.every(function (o) { return c.inc[kOf(o)]; });
     h += '<div class="card"><div class="lhead"><label class="chk"><input type="checkbox" data-a="cselall"' + (allSel ? ' checked' : '') + (f.length ? '' : ' disabled') + '> Select All (' + f.length + ')</label>' +
       '<span class="grow"></span><span>' + inc + ' selected</span> <button class="link" data-a="cclear"' + (inc ? '' : ' disabled') + '>Clear</button></div>';
+    if (sels.length) {
+      h += '<div class="lsel-wrap"><div class="lsel-head"><span>Selected (' + sels.length + ')</span><span>Click to Deselect</span></div><div class="lsel-list">';
+      sels.forEach(function (o) {
+        var sw = o.s && o.t ? 'Both' : (o.s ? 'Source Only' : 'Target Only'), swCls = o.s && o.t ? 'w-both' : (o.s ? 'w-src' : 'w-tgt');
+        h += '<div class="item on" data-a="cinc" data-k="' + esc(kOf(o)) + '" title="' + esc(o.name) + ' (' + esc(ONE[o.type] || o.type) + ') — Click to deselect"><input type="checkbox" checked>' + icon(o.type) + '<span class="nm">' + esc(o.name) + '</span><span class="pill ' + swCls + '">' + sw + '</span><span class="rm">&times;</span></div>';
+      });
+      h += '</div></div><div class="lfilt-head">Objects (' + f.length + ')</div>';
+    }
     h += '<table class="grid"><thead><tr><th class="ck"></th><th>Type</th><th>Object</th><th>Exists in</th></tr></thead><tbody>';
     if (!page.length) { h += '<tr><td colspan="4" class="empty">No objects match the filters.</td></tr>'; }
     page.forEach(function (o) {
@@ -1229,8 +1260,19 @@ export const SCRIPT = `
         '<div class="wide"><div class="k">Description</div>' + markHtml(i.description || '-', re) + '</div></div>';
       h += '<table class="mini"><thead><tr><th>#</th><th>Step</th><th>Type</th><th>Database</th><th></th></tr></thead><tbody>';
       j.steps.forEach(function (s) {
-        var hit = re && (re.lastIndex = 0, re.test(s.step_name));
-        h += '<tr class="' + (hit ? 'hit' : '') + '"><td>' + esc(s.step_id) + '</td><td>' + markHtml(s.step_name, re) + '</td><td>' + esc(s.subsystem) + '</td><td>' + esc(s.db) + '</td><td><button class="link" data-a="sgostep" data-id="' + esc(o.jobId) + '" data-step="' + esc(s.step_id) + '">Go to Step</button></td></tr>';
+        var hitName = re && (re.lastIndex = 0, re.test(s.step_name));
+        var hitCmd = re && s.command && (re.lastIndex = 0, re.test(s.command));
+        var hit = hitName || hitCmd;
+        var cmdEx = '';
+        if (hitCmd) {
+          re.lastIndex = 0;
+          var cm = re.exec(s.command);
+          if (cm) {
+            var cFrom = Math.max(0, cm.index - 45);
+            cmdEx = '<div class="dim">' + (cFrom > 0 ? '...' : '') + markHtml(s.command.slice(cFrom, cFrom + 160).trim(), re) + '</div>';
+          }
+        }
+        h += '<tr class="' + (hit ? 'hit' : '') + '"><td>' + esc(s.step_id) + '</td><td>' + markHtml(s.step_name, re) + cmdEx + '</td><td>' + esc(s.subsystem) + '</td><td>' + esc(s.db) + '</td><td><button class="link" data-a="sgostep" data-id="' + esc(o.jobId) + '" data-step="' + esc(s.step_id) + '">Go to Step</button></td></tr>';
       });
       h += '</tbody></table>';
       if (j.scheds && j.scheds.length) {
@@ -1591,12 +1633,23 @@ export const SCRIPT = `
   }, true);
   var DRAG = null;
   document.addEventListener('mousedown', function (e) {
+    var rszX = e.target.closest ? e.target.closest('[data-resize="bsplit"]') : null;
+    if (rszX) {
+      var spEl = document.querySelector('.split');
+      var cardEl = document.querySelector('.split > .card');
+      if (spEl && cardEl) {
+        e.preventDefault();
+        DRAG = { kind: 'x', startX: e.clientX, startW: cardEl.getBoundingClientRect().width, sp: spEl };
+        document.body.classList.add('resizing-x');
+      }
+      return;
+    }
     var rsz = e.target.closest ? e.target.closest('[data-resize="bcode"]') : null;
     if (rsz) {
       var pre = document.querySelector('.code-box pre.code');
       if (pre) {
         e.preventDefault();
-        DRAG = { startY: e.clientY, startH: pre.getBoundingClientRect().height };
+        DRAG = { kind: 'y', startY: e.clientY, startH: pre.getBoundingClientRect().height };
         document.body.classList.add('resizing');
       }
       return;
@@ -1614,6 +1667,13 @@ export const SCRIPT = `
   });
   document.addEventListener('mousemove', function (e) {
     if (!DRAG) { return; }
+    if (DRAG.kind === 'x') {
+      var nw = clampSplitW(DRAG.startW + (e.clientX - DRAG.startX), DRAG.sp);
+      S.b.splitW = nw;
+      DRAG.sp.style.setProperty('--split-w', nw + 'px');
+      syncBrowseHeights();
+      return;
+    }
     var nh = Math.max(140, Math.round(DRAG.startH + (e.clientY - DRAG.startY)));
     S.b.codeH = nh;
     var pre = document.querySelector('.code-box pre.code');
@@ -1623,6 +1683,7 @@ export const SCRIPT = `
     if (DRAG) {
       DRAG = null;
       document.body.classList.remove('resizing');
+      document.body.classList.remove('resizing-x');
     }
   });
   window.addEventListener('resize', function () { hideDbPop(); syncBrowseHeights(); });
@@ -1806,6 +1867,9 @@ export const SCRIPT = `
       case 'cmpDone':
         c.running = false; c.cancelling = false; c.rows = m.rows; c.f = {}; S.updated = stamp(new Date());
         if (m.cancelled) { showBanner('The comparison was cancelled: only ' + m.rows.length + ' objects were compared.', 'warn', 30000); } break;
+      case 'cmpRecompare':
+        if (S.mode === 'compare' && c.phase === 'results' && c.rows.length) { runCompare(true); }
+        return;
       case 'applyState':
         if (m.phase === 'done') { c.applying = null; render(); return; }
         c.applying = {
